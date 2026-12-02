@@ -1,3 +1,6 @@
 line-length = 120
 # Vendored upstream code (see the header of each file) keeps upstream's style.
 extend-exclude = ["kermt", "task", "kermt_fixed_pad.py", "tm_track.py", "dev/check_conformance.py", "third_party"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

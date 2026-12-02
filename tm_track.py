@@ -322,6 +322,7 @@ def lightning_callback(
     clock: StepClock | None = None,
     train_prefixes: tuple[str, ...] = ("train_", "train/"),
     val_prefixes: tuple[str, ...] = ("val_", "val/", "validation_"),
+    checkpoint_on: str = "validation",
 ):
     """A Lightning Callback. `module` is the import name the repo trains with ("lightning.pytorch",
     "pytorch_lightning" or "lightning"): the namespaces have separate class hierarchies, so the callback must
@@ -331,8 +332,17 @@ def lightning_callback(
     on_validation_end   keys starting with a val prefix -> val/<rest>; checkpoint when `objective` improves (or
                         when it is absent), with save_fn(trainer, pl_module, path). Uses on_validation_end like
                         ModelCheckpoint does, because that is where the logged validation metrics are final.
-    `metric_map` maps a raw logged key to the name to report and wins over the prefix rules.
+    `metric_map` maps a raw logged key to the name to report and wins over the prefix rules. A mapped name must start with
+    `train/` or `val/`: it is reported only in the matching phase (a `val/` name is never logged on a training batch).
+
+    checkpoint_on="validation" (default) records a checkpoint when a validation pass improves `objective`. A tool with NO
+    validation set records none that way, and the platform would then register the empty artifact directory, so pass
+    checkpoint_on="train_epoch": at the end of each training epoch the `train/*` metrics (including `objective`, a `train/...`
+    metric, for example a `train_loss_epoch` mapped to "train/loss_epoch") are logged and a checkpoint is recorded when
+    `objective` improves. Such a run is ranked on its training signal, so say so in the repo's README.
     """
+    if checkpoint_on not in ("validation", "train_epoch"):
+        raise ValueError("checkpoint_on must be 'validation' or 'train_epoch'")
     pl = importlib.import_module(module)  # lazy; ImportError names the module the repo got wrong
     mapping = dict(metric_map or {})
     clock = clock or StepClock()
@@ -340,7 +350,8 @@ def lightning_callback(
 
     def _renamed(raw: str, prefixes: tuple[str, ...], namespace: str) -> str | None:
         if raw in mapping:
-            return mapping[raw]
+            target = mapping[raw]
+            return target if target.startswith(f"{namespace}/") else None  # reported only in its own phase
         for prefix in prefixes:
             if raw.startswith(prefix):
                 return f"{namespace}/{raw[len(prefix):]}"
@@ -368,6 +379,23 @@ def lightning_callback(
                     out[name] = value
             step = clock.step(int(getattr(trainer, "global_step", 0)))
             log(out, step=step)
+            if checkpoint_on != "validation":
+                return
+            clean = numeric(out)
+            if best.metric in clean and not best.update(clean, step):
+                return
+            save_checkpoint(step, clean, lambda path: save_fn(trainer, pl_module, path), sidecar)
+
+        def on_train_epoch_end(self, trainer, pl_module, *args, **kwargs):
+            if checkpoint_on != "train_epoch":
+                return
+            out = {}
+            for raw, value in dict(trainer.callback_metrics).items():
+                name = _renamed(str(raw), train_prefixes, "train")
+                if name is not None:
+                    out[name] = value
+            step = clock.step(int(getattr(trainer, "global_step", 0)))
+            log(out, step=step)
             clean = numeric(out)
             if best.metric in clean and not best.update(clean, step):
                 return
@@ -382,6 +410,8 @@ class CsvTailer:
     `columns` maps CSV header -> metric name; empty cells are skipped (Lightning's CSVLogger writes sparse rows).
     The step is `step_column` when given and present, else the row's index; it goes through `clock`.
     A thread polls every `poll_seconds`; `stop()` does a last pass. A half-written last line is left for the next pass.
+    Lightning's CSVLogger only flushes metrics.csv every 100 steps by default, so a small run shows nothing until it ends:
+    start the trainer with `CSVLogger(..., flush_logs_every_n_steps=1)` (chemprop and alphabind do this in a small launcher).
     """
 
     def __init__(
