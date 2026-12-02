@@ -1,0 +1,165 @@
+"""CPU smoke: the real training path on a tiny fixture, then the real predictor on what it registered, then the conformance checker.
+
+Stand-ins (see conftest.py): a tiny random-init encoder instead of the 282 MB pretrained checkpoint, and a no-op torch.cuda.set_device.
+Everything else is the shipped code: vendored KERMT trainer and predictor, the tracking hooks, tm_track, the SDK's checkpoint
+bookkeeping and its predictor runner.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import ROOT, TINY_ENCODER, write_csv
+
+import train as train_module
+
+CHECKER = ROOT / "dev" / "check_conformance.py"
+
+
+def _checker():
+    spec = importlib.util.spec_from_file_location("check_conformance", CHECKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16, **overrides) -> Path:
+    csv_path = write_csv(tmp_path / "data.csv", ["smi", "logp", "unused"], [(s, v, "x") for s, v in rows])
+    cfg = train_module.JobConfig(
+        csv_file=str(csv_path), property_column="logp", smiles_column="smi", epochs=epochs, batch_size=batch_size,
+        ensemble_size=ensemble_size, split_type="random", metric="rmse", base_checkpoint=None, extra_args=TINY_ENCODER,
+        hyperparameters={"epochs": epochs}, **overrides,
+    )
+    train_module.run_job(cfg)
+    return run_dir
+
+
+def _registered_dir(run_dir: Path) -> Path:
+    records = _jsonl(run_dir / "checkpoints.jsonl")
+    chosen = _checker().chosen_checkpoint(records, ("val/score", "max"), run_dir)
+    assert chosen is not None, "no checkpoint directory would register"
+    return Path(chosen[0])
+
+
+@pytest.fixture
+def trained(run_dir, tmp_path, rows):
+    return _train(run_dir, tmp_path, rows, ensemble_size=2, epochs=6)
+
+
+def test_training_reports_what_the_platform_reads(trained):
+    out = subprocess.run(
+        [sys.executable, "dev/check_conformance.py", str(trained), "--objective", "val/score:max",
+         "--require-file", "tamarind_sidecar.json", "--require-file", "fold_0/model_0/model.pt",
+         "--require-file", "fold_0/model_1/model.pt", "--source", "train.py", "predictor.py"],
+        capture_output=True, text=True, cwd=ROOT, check=False,
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+
+    metrics = _jsonl(trained / "metrics.jsonl")
+    curve = [m for m in metrics if "step" in m]
+    # Both ensemble members report on ONE increasing step axis (member 1 starts after member 0's last step).
+    steps = [m["step"] for m in curve if "val/score" in m]
+    assert steps == sorted(set(steps)) and len(steps) == 12
+    for name in ("train/loss", "val/loss", "val/rmse", "val/score", "train/lr", "epoch"):
+        assert all(name in m for m in curve if "val/score" in m), name
+    # val/score is the selection metric made higher-is-better: rmse is negated.
+    assert all(m["val/score"] == pytest.approx(-m["val/rmse"]) for m in curve if "val/score" in m)
+    # The ensemble's test score is logged AT the registered checkpoint's step (so the model card carries it) and as a summary.
+    registered = [r for r in _jsonl(trained / "checkpoints.jsonl") if r["path"] == str(_registered_dir(trained))][-1]
+    assert any(m.get("step") == registered["step"] and "test/rmse" in m for m in metrics)
+    assert any("step" not in m and "final/test/rmse" in m for m in metrics)
+    # train, validation and test are recorded
+    assert {d["role"] for d in _jsonl(trained / "datasets.jsonl")} == {"train", "validation", "test"}
+
+
+def test_one_directory_holds_the_whole_ensemble(trained):
+    directory = _registered_dir(trained)
+    members = sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*.pt"))
+    # both members' best model.pt, and never a last_checkpoint.pt (restart state; kermt's --checkpoint_dir walk would ensemble it)
+    assert members == ["fold_0/model_0/model.pt", "fold_0/model_1/model.pt"]
+    sidecar = json.loads((directory / "tamarind_sidecar.json").read_text())
+    assert sidecar["ensembleSize"] == 2 and sidecar["baseModel"] == "NV-KERMT-70M-v2" and sidecar["minNeighborWidth"] == 4
+    # the working tree is gone: nothing but the checkpoint directories carries model weights out of the run
+    assert not (trained / "work").exists()
+
+
+def test_checkpoints_are_recorded_only_while_the_last_member_trains(trained):
+    # CONTRACT section 4: a checkpoint is the WHOLE ensemble. Member 0 trains first (steps 0-5) and records none.
+    metrics = _jsonl(trained / "metrics.jsonl")
+    first_last_member_step = min(m["step"] for m in metrics if m.get("ensemble/member") == 1.0)
+    records = _jsonl(trained / "checkpoints.jsonl")
+    assert records and all(r["step"] >= first_last_member_step for r in records)
+
+
+def test_predictor_serves_the_registered_directory(trained, tmp_path):
+    from tamarind.finetune import predict as sdk_predict
+
+    directory = _registered_dir(trained)
+    out = tmp_path / "predictions.csv"
+    smiles = ["CCO", "c1ccccc1O", "not_a_smiles", "CCN(CC)CC"]
+    sdk_predict.run("predictor.py:KermtPredictor", weights_dir=directory, inputs={"smiles": "\n".join(smiles)}, out=out)
+
+    checker = subprocess.run(
+        [sys.executable, "dev/check_conformance.py", str(trained), "--objective", "val/score:max", "--predictions", str(out),
+         "--columns", "predicted"], capture_output=True, text=True, cwd=ROOT, check=False,
+    )
+    assert checker.returncode == 0, checker.stdout
+
+    import csv
+
+    # the predictor installed the neighbour-width floor on the real batch graph class (kermt_fixed_pad.py)
+    import kermt_fixed_pad  # noqa: PLC0415
+    from kermt.data import molgraph  # noqa: PLC0415
+
+    assert getattr(molgraph.BatchMolGraph.__init__, kermt_fixed_pad._MARK, False)
+
+    got = list(csv.DictReader(out.open()))
+    assert [r["smiles"] for r in got] == smiles  # row order and count are preserved
+    assert got[2]["predicted"] == ""  # an unparseable SMILES is a blank row, as in the built-in
+    assert all(r["predicted"] != "" for r in (got[0], got[1], got[3]))
+
+
+def test_prediction_is_the_mean_of_the_ensemble_members(trained, tmp_path):
+    import predictor
+
+    directory = _registered_dir(trained)
+    members = predictor.find_members(directory)
+    assert len(members) == 2
+    smiles = ["CCO", "c1ccccc1O", "CCN(CC)CC", "C1CCCCC1"]
+    _, ensemble = predictor.run_upstream_predict(members, smiles)
+    singles = [predictor.run_upstream_predict([m], smiles)[1] for m in members]
+    for i in range(len(smiles)):
+        assert ensemble[i][0] == pytest.approx((singles[0][i][0] + singles[1][i][0]) / 2, abs=1e-5)
+    # the two members really differ, so the mean is not vacuous
+    assert any(abs(singles[0][i][0] - singles[1][i][0]) > 1e-6 for i in range(len(smiles)))
+
+
+def test_ensemble_of_one_checkpoints_every_improvement(run_dir, tmp_path, rows):
+    _train(run_dir, tmp_path, rows, ensemble_size=1, epochs=30, batch_size=8)
+    records = _jsonl(run_dir / "checkpoints.jsonl")
+    scores = [r["metrics"]["val/score"] for r in records]
+    assert len(records) >= 2 and scores == sorted(scores) and len(set(scores)) == len(scores)  # strictly improving
+    directory = _registered_dir(run_dir)
+    assert directory.name == f"step-{records[-1]['step']:08d}"  # the best (= last) improvement is what registers
+
+
+def test_custom_validation_drops_a_fifth_of_the_training_rows_known_upstream_defect(run_dir, tmp_path, rows):
+    """KNOWN DEFECT, NOT FIXED (task/train.py:682-684, upstream): with a separate validation CSV and no test CSV, upstream calls
+    split_data(sizes=(0.8, 0.2, 0.0)) and discards the middle 20%. The model trains on 80% of the training CSV. This test pins
+    the faithful behaviour so a future fix is a deliberate act."""
+    n = len(rows)
+    val_csv = write_csv(tmp_path / "val.csv", ["smi", "logp"], rows[:10])
+    _train(run_dir, tmp_path, rows, ensemble_size=1, epochs=2, validation_mode="custom", validation_csv=str(val_csv))
+    datasets = {d["role"]: d for d in _jsonl(run_dir / "datasets.jsonl")}
+    assert datasets["train"]["rows"] == int(0.8 * n) and datasets["validation"]["rows"] == 10
+    assert "test" not in datasets  # custom validation mode has no test slice: no test/* metrics
+    assert not any("test/rmse" in m for m in _jsonl(run_dir / "metrics.jsonl"))

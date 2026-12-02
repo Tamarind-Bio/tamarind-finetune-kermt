@@ -1,0 +1,25 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: lint
+        run: uvx ruff check --line-length 120 .
+      - name: validate the custom-tool folder (local, no auth)
+        run: uvx --from tamarind-cli==0.7.1 tamarind --json custom-tools validate .
+      # KERMT needs cuik_molmaker, which is on conda-forge only (the PyPI name is a placeholder that wants an NVIDIA index),
+      # so the smoke tests run in a CPU conda env. No Docker, no GPU, no pretrained checkpoint (a tiny random encoder stands in).
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: dev/environment-ci.yml
+          cache-environment: true
+      - name: smoke and unit tests (CPU)
+        shell: micromamba-shell {0}
+        run: pytest tests -q
