@@ -87,7 +87,7 @@ Only what the platform forces or tracking needs:
   escalates T4 to L4 to L40S on an out-of-memory error; a custom tool declares one tier, so this starts one tier up. Timeout 16 h
   (the built-in's default). The predictor declares T4 / 12Gi, the built-in's inference baseline.
 - **Best checkpoint through `tm.checkpoint`**, written as `fold_0/model_<i>/model.pt` plus `tamarind_sidecar.json`
-  (base model, data type, property column, metric, ensemble size, neighbour width 1:1 with what the built-in kept in the model row).
+  (what the built-in kept in the model row: base model, data type, property column; plus metric, ensemble size and neighbour width).
   `last_checkpoint.pt` (restart state, 505 MB beside a 199 MB `model.pt`) is deleted after each member instead of after training.
 - **Inputs.** The CSV pickers become a `file` input plus `text` inputs (custom tools have no csv or column input type).
   The two metric dropdowns lose their blank option: blank meant the KERMT default, which is now the default value (`rmse`, `auc`).
