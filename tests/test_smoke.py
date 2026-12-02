@@ -43,6 +43,15 @@ def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16,
     return run_dir
 
 
+def _remove_width_floor() -> None:
+    import kermt_fixed_pad
+    from kermt.data import molgraph
+
+    while getattr(molgraph.BatchMolGraph.__init__, kermt_fixed_pad._MARK, False):
+        molgraph.BatchMolGraph.__init__ = molgraph.BatchMolGraph.__init__.__wrapped__
+    assert not getattr(molgraph.BatchMolGraph.__init__, kermt_fixed_pad._MARK, False)
+
+
 def _registered_dir(run_dir: Path) -> Path:
     records = _jsonl(run_dir / "checkpoints.jsonl")
     chosen = _checker().chosen_checkpoint(records, ("val/score", "max"), run_dir)
@@ -104,6 +113,7 @@ def test_predictor_serves_the_registered_directory(trained, tmp_path):
     from tamarind.finetune import predict as sdk_predict
 
     directory = _registered_dir(trained)
+    _remove_width_floor()  # training installed it in this process; the predictor must install it on its own
     out = tmp_path / "predictions.csv"
     smiles = ["CCO", "c1ccccc1O", "not_a_smiles", "CCN(CC)CC"]
     sdk_predict.run("predictor.py:KermtPredictor", weights_dir=directory, inputs={"smiles": "\n".join(smiles)}, out=out)
@@ -117,8 +127,8 @@ def test_predictor_serves_the_registered_directory(trained, tmp_path):
     import csv
 
     # the predictor installed the neighbour-width floor on the real batch graph class (kermt_fixed_pad.py)
-    import kermt_fixed_pad  # noqa: PLC0415
-    from kermt.data import molgraph  # noqa: PLC0415
+    import kermt_fixed_pad
+    from kermt.data import molgraph
 
     assert getattr(molgraph.BatchMolGraph.__init__, kermt_fixed_pad._MARK, False)
 
@@ -135,10 +145,13 @@ def test_prediction_is_the_mean_of_the_ensemble_members(trained, tmp_path):
     members = predictor.find_members(directory)
     assert len(members) == 2
     smiles = ["CCO", "c1ccccc1O", "CCN(CC)CC", "C1CCCCC1"]
-    _, ensemble = predictor.run_upstream_predict(members, smiles)
+    model = predictor.KermtPredictor()
+    model.load(directory)
+    served = model.predict({"smiles": "\n".join(smiles)})
     singles = [predictor.run_upstream_predict([m], smiles)[1] for m in members]
+    assert [r["smiles"] for r in served] == smiles
     for i in range(len(smiles)):
-        assert ensemble[i][0] == pytest.approx((singles[0][i][0] + singles[1][i][0]) / 2, abs=1e-5)
+        assert served[i]["predicted"] == pytest.approx((singles[0][i][0] + singles[1][i][0]) / 2, abs=1e-5)
     # the two members really differ, so the mean is not vacuous
     assert any(abs(singles[0][i][0] - singles[1][i][0]) > 1e-6 for i in range(len(smiles)))
 
