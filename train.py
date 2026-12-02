@@ -294,11 +294,26 @@ def run_job(cfg: JobConfig) -> Path:
     finally:
         kermt_tracking.HOOKS.uninstall()
 
+    unscored = tracker.members_never_selected()
+    if unscored:
+        # Their model.pt is the untrained starting weights (see Tracker.members_never_selected). The built-in would
+        # register such a run (run_kermt.py:227 only checks that a model.pt exists); here it fails, and whatever a platform
+        # could register is removed first (a checkpoint of the members that did improve would still carry the untrained
+        # ones).
+        shutil.rmtree(tm.run_dir() / "checkpoints", ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+        raise RuntimeError(
+            f"ensemble member(s) {', '.join(map(str, unscored))} never had a finite validation {cfg.metric} in any of "
+            f"{cfg.epochs} epoch(s), so no epoch was ever selected and the saved model would be the untrained starting "
+            f"weights; not registering it. The validation set cannot score this metric (for example, a classification "
+            f"validation set holding one class has no auc, and r2 needs at least 2 rows): add rows, pick another metric, "
+            f"or change splitType."
+        )
     members = assert_best_checkpoint(save_dir)
     print(f"finetune produced {len(members)} checkpoint file(s)", flush=True)
     if tracker.checkpoints == 0:
-        # No checkpoint was recorded (every validation score was NaN, say): the platform then registers the artifact directory,
-        # which must hold the same complete bundle a checkpoint would.
+        # Every member improved but no checkpoint could be recorded (each tm.checkpoint write failed): the platform then
+        # registers the artifact directory, which must hold the same complete bundle a checkpoint would.
         artifact = tm.artifact_dir()
         kermt_tracking.write_bundle(save_dir, artifact)
         tm_track.write_sidecar(artifact, sidecar)

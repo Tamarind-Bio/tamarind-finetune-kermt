@@ -121,6 +121,7 @@ class Tracker:
         self.sidecar = dict(sidecar)
         self.clock = clock or tm_track.StepClock()
         self.checkpoints = 0
+        self.scored_members: set[int] = set()
         self.best_step: int | None = None
         self.test_metrics: dict[str, float] = {}
         self._current: tuple[int, dict[str, float]] | None = None
@@ -152,6 +153,7 @@ class Tracker:
 
     # -- the trainer saved a new best model.pt for this member ---------------------------------------------------
     def on_best(self, member, epoch, model_path, args) -> None:
+        self.scored_members.add(int(member))
         if member != self.ensemble_size - 1 or self._current is None:
             return
         step, metrics = self._current
@@ -164,6 +166,17 @@ class Tracker:
             return
         self.checkpoints += 1
         self.best_step = step
+
+    def members_never_selected(self) -> list[int]:
+        """The ensemble members whose model.pt is still the untrained starting weights.
+
+        Upstream writes model.pt once BEFORE the epoch loop (task/train.py:294-295, for a run of 0 epochs) and again only
+        when an epoch's validation score beats the best so far. A NaN never beats anything, so a member whose validation
+        score was NaN in every epoch (a one-class validation set has no auc, a one-row set no r2) never replaced it. Any
+        finite score replaces it at least once (the first one beats +/-inf), so this is exactly the members that never
+        had one.
+        """
+        return [m for m in range(self.ensemble_size) if m not in self.scored_members]
 
     def _save(self, path: Path) -> None:
         if write_bundle(self.save_root, path) != self.ensemble_size:

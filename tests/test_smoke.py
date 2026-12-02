@@ -32,11 +32,12 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16, split_type="random", **overrides) -> Path:
+def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16, split_type="random", metric="rmse",
+           **overrides) -> Path:
     csv_path = write_csv(tmp_path / "data.csv", ["smi", "logp", "unused"], [(s, v, "x") for s, v in rows])
     cfg = train_module.JobConfig(
         csv_file=str(csv_path), property_column="logp", smiles_column="smi", epochs=epochs, batch_size=batch_size,
-        ensemble_size=ensemble_size, split_type=split_type, metric="rmse", base_checkpoint=None, extra_args=TINY_ENCODER,
+        ensemble_size=ensemble_size, split_type=split_type, metric=metric, base_checkpoint=None, extra_args=TINY_ENCODER,
         hyperparameters={"epochs": epochs}, **overrides,
     )
     train_module.run_job(cfg)
@@ -198,3 +199,38 @@ def test_custom_validation_still_applies_the_split_type_to_the_training_csv_and_
     assert hashes["random"] != hashes["scaffold_balanced"]
     for name in ("train.py", "README.md", "config.json"):
         assert "ignored with a custom validation" not in (ROOT / name).read_text().lower(), name
+
+
+@pytest.mark.parametrize("ensemble_size", [1, 2])
+def test_a_run_whose_validation_never_scores_fails_instead_of_registering_the_untrained_weights(
+    run_dir, tmp_path, rows, ensemble_size
+):
+    """Review round 2 (Codex P1): upstream writes model.pt BEFORE the epoch loop (task/train.py:294-295) and again only when the
+    validation score beats the best, and a NaN never does. A one-row validation set has no r2 (every epoch NaN), so the file
+    stays the untrained starting weights; the fallback then registered them while saying it wrote the final ensemble. The run
+    must fail, naming the cause, and leave nothing a platform could register."""
+    import tamarind as tm
+
+    val_csv = write_csv(tmp_path / "val.csv", ["smi", "logp"], rows[:1])
+    with pytest.raises(RuntimeError, match="never had a finite validation r2"):
+        _train(run_dir, tmp_path, rows, ensemble_size=ensemble_size, epochs=2, metric="r2", validation_mode="custom",
+               validation_csv=str(val_csv))
+    assert not (run_dir / "checkpoints").exists(), "a checkpoint of the untrained weights is still registrable"
+    assert not list(Path(tm.artifact_dir()).rglob("model.pt")), "the untrained weights were written as the artifact"
+
+
+def test_a_checkpoint_bundling_a_member_that_never_scored_is_not_left_registrable(run_dir, tmp_path, rows, monkeypatch):
+    """The last member records checkpoints as it improves, and each bundles every earlier member's model.pt. If an earlier member
+    never scored (its hook never fired here: the same state as a NaN-only validation set for that member), those checkpoints
+    would register its untrained weights, so the failing run removes them too."""
+    import kermt_tracking
+
+    original = kermt_tracking.Tracker.on_best
+    monkeypatch.setattr(
+        kermt_tracking.Tracker, "on_best",
+        lambda self, member, epoch, path, args: original(self, member, epoch, path, args) if member != 0 else None,
+    )
+    with pytest.raises(RuntimeError, match=r"member\(s\) 0 never had a finite validation rmse"):
+        _train(run_dir, tmp_path, rows, ensemble_size=2, epochs=3)
+    assert _jsonl(run_dir / "checkpoints.jsonl"), "no checkpoint was recorded, so the removal below proves nothing"
+    assert not (run_dir / "checkpoints").exists()

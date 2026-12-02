@@ -92,6 +92,12 @@ Only what the platform forces or tracking needs:
 - **Inputs.** The CSV pickers become a `file` input plus `text` inputs (custom tools have no csv or column input type).
   The two metric dropdowns lose their blank option: blank meant the KERMT default, which is now the default value (`rmse`, `auc`).
 - **Custom validation mode without a validation CSV** is an error here; the built-in silently fell back to a random split.
+- **A run whose validation score is never a number fails.** Upstream writes `model.pt` before the first epoch and again only when
+  an epoch's validation score beats the best, and a NaN beats nothing: with a validation set that cannot score the metric (one
+  class has no `auc`, one row has no `r2`) the file stays the untrained starting weights, and the built-in (the same upstream
+  trainer, checking only that a `model.pt` exists) would register that model as a finished run. Here the run stops with an
+  error naming the members and the metric, and nothing is registered. A run with at least one finite validation score per
+  member is unchanged.
 - The trainer runs in-process (upstream `main.py finetune` without `WORLD_SIZE`, as the built-in's launcher also forces), with the
   neighbour-width patch installed, instead of in a subprocess.
 - Seven marked lines in the vendored `task/train.py` call the tracking hooks (`third_party/train.py.tamarind-patch.diff` is the
