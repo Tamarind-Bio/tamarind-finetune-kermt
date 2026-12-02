@@ -40,7 +40,8 @@ SIDECAR_FORMAT = "kermt-finetune/1"
         ),
         "splitType": tm.Choice(
             "scaffold_balanced", ["random", "scaffold_balanced"],
-            description="How to split the training CSV (ignored with a custom validation CSV). scaffold_balanced groups molecules "
+            description="How to split the training CSV. With a custom validation CSV it still decides which 80% of the training CSV is "
+                        "kept (the other 20% is dropped). scaffold_balanced groups molecules "
                         "by Bemis-Murcko scaffold. It changes the validation set: do not compare runs across values.",
         ),
         "metric": tm.Choice(

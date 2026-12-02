@@ -51,7 +51,7 @@
       ],
       "default": "random",
       "displayName": "Validation Set",
-      "descr": "random splits the training CSV into training, validation and test sets with the Split Type below. custom uses a separate validation CSV with the same columns (and trains on 80% of the training CSV: see the README, Known defects)."
+      "descr": "random splits the training CSV into training, validation and test sets with the Split Type setting. custom uses a separate validation CSV with the same columns; the training CSV is then still split with the Split Type setting and only 80% of it is used for training (see the README, Known defects)."
     },
     {
       "name": "validationCsvFile",

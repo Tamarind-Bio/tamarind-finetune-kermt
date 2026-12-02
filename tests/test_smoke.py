@@ -32,11 +32,11 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16, **overrides) -> Path:
+def _train(run_dir, tmp_path, rows, *, ensemble_size=2, epochs=6, batch_size=16, split_type="random", **overrides) -> Path:
     csv_path = write_csv(tmp_path / "data.csv", ["smi", "logp", "unused"], [(s, v, "x") for s, v in rows])
     cfg = train_module.JobConfig(
         csv_file=str(csv_path), property_column="logp", smiles_column="smi", epochs=epochs, batch_size=batch_size,
-        ensemble_size=ensemble_size, split_type="random", metric="rmse", base_checkpoint=None, extra_args=TINY_ENCODER,
+        ensemble_size=ensemble_size, split_type=split_type, metric="rmse", base_checkpoint=None, extra_args=TINY_ENCODER,
         hyperparameters={"epochs": epochs}, **overrides,
     )
     train_module.run_job(cfg)
@@ -176,3 +176,25 @@ def test_custom_validation_drops_a_fifth_of_the_training_rows_known_upstream_def
     assert datasets["train"]["rows"] == int(0.8 * n) and datasets["validation"]["rows"] == 10
     assert "test" not in datasets  # custom validation mode has no test slice: no test/* metrics
     assert not any("test/rmse" in m for m in _jsonl(run_dir / "metrics.jsonl"))
+
+
+def test_custom_validation_still_applies_the_split_type_to_the_training_csv_and_the_docs_say_so(run_dir, tmp_path, rows, monkeypatch):
+    """Review finding: the docs said splitType is ignored with a custom validation CSV. It is not (upstream task/train.py:691-693 splits
+    the training CSV 80/20 with args.split_type, and the built-in forwards --split_type in every mode), so the two choices train on
+    different rows. This pins the behaviour (the two training sets differ) and the wording (nothing claims the setting is ignored)."""
+    val_csv = write_csv(tmp_path / "val.csv", ["smi", "logp"], rows[:10])
+    hashes = {}
+    for split_type in ("random", "scaffold_balanced"):
+        directory = run_dir / split_type
+        directory.mkdir()
+        monkeypatch.setenv("TAMARIND_RUN_DIR", str(directory))
+        monkeypatch.setenv("TAMARIND_METRICS_FILE", str(directory / "metrics.jsonl"))
+        _train(directory, tmp_path, rows, ensemble_size=1, epochs=1, validation_mode="custom", validation_csv=str(val_csv),
+               split_type=split_type)
+        datasets = {d["role"]: d for d in _jsonl(directory / "datasets.jsonl")}
+        # random keeps exactly 80%; scaffold_balanced keeps whole scaffold groups, so about 80%
+        assert (datasets["train"]["rows"] == int(0.8 * len(rows))) if split_type == "random" else (0.6 * len(rows) < datasets["train"]["rows"] < len(rows))
+        hashes[split_type] = datasets["train"]["hash"]
+    assert hashes["random"] != hashes["scaffold_balanced"]
+    for name in ("train.py", "README.md", "config.json"):
+        assert "ignored with a custom validation" not in (ROOT / name).read_text().lower(), name

@@ -39,7 +39,7 @@ Hyperparameters (same names, defaults and bounds as the built-in `kermt-finetune
 | `epochs` | int, 1 to 300 | 30 | Training epochs per ensemble member |
 | `batchSize` | int, 1 to 512 | 32 | Training batch size |
 | `ensembleSize` | int, 1 to 5 | 1 | Number of models trained and averaged |
-| `splitType` | choice | `scaffold_balanced` | `random` or `scaffold_balanced`. **It changes the validation set**: do not rank runs with different values against each other, and do not sweep it. Ignored with a custom validation CSV |
+| `splitType` | choice | `scaffold_balanced` | `random` or `scaffold_balanced`. **It changes the validation set**: do not rank runs with different values against each other, and do not sweep it. With a custom validation CSV the validation set is yours, but this still decides which 80% of the training CSV is kept for training (the other 20% is dropped, see Known defects), so it changes the training rows |
 | `metric` | choice | `rmse` | Regression only: `rmse`, `mae`, `r2`, `spearmanr`. Picks the best epoch (see below). Changes what `val/score` means |
 | `classificationMetric` | choice | `auc` | Classification only: `auc`, `prc-auc`, `accuracy`. Same role |
 
@@ -101,7 +101,7 @@ Only what the platform forces or tracking needs:
 
 - **Custom validation drops 20% of the training rows.** With a validation CSV and no test CSV, upstream calls
   `split_data(sizes=(0.8, 0.2, 0.0))` and discards the middle 20% (upstream `task/train.py:682-684`). The model trains on 80% of
-  the training CSV, and no row is held out for testing. `tests/test_smoke.py` pins this.
+  the training CSV, and no row is held out for testing. Which 80% is kept follows `splitType` (upstream applies it to that split too, and the built-in tool forwards it in every mode), so the two choices train on different subsets. `tests/test_smoke.py` pins this.
 - A molecule with an atom of more than four neighbours (SF6, PF6-, aryl-SF5) widens its own batch past the floor. The predictor
   runs at batch size 1, so only that molecule is affected; during training such a molecule can shift the other molecules in its batch.
 - Prediction takes the scaler from the first ensemble member only; correct because the members of one run share one split.
