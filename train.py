@@ -147,6 +147,41 @@ def rename_smiles(df, smiles_col):
     return df.rename(columns={smiles_col: "smiles"})
 
 
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def require_readable_labels(df, column: str, dataset_type: str, source: str) -> None:
+    """Refuse a property column the trainer cannot read, before it fails there with a bare message.
+
+    Upstream reads every target with `float(x)` (kermt/data/moldataset.py:76), so a text label ('active') dies with "could not
+    convert string to float", and a classification run asserts every label is 0 or 1 (kermt/util/utils.py:467), which fails with
+    an empty AssertionError for anything else. Both inputs crashed the built-in the same way; nothing that trained before is
+    refused here. The values are checked as the CSV the trainer reads will spell them (`to_csv`).
+    """
+    values = [str(v) for v in df[column].unique()]
+    text = [v for v in values if not _is_number(v)]
+    if text:
+        raise ValueError(
+            f"Property column '{column}' in the {source} must hold numbers (for a classification run, only 0 and 1), but "
+            f"{len(text)} distinct value(s) are not numbers (e.g. {', '.join(repr(v) for v in sorted(text)[:5])}). Encode the "
+            "property as a number (for a classification run 1 = positive, 0 = negative) and resubmit."
+        )
+    if dataset_type == "classification":
+        other = [v for v in values if float(v) not in (0.0, 1.0)]
+        if other:
+            raise ValueError(
+                f"Property column '{column}' in the {source} must hold only 0 and 1 for a classification run (binary "
+                f"labels), but {len(other)} distinct value(s) are something else (e.g. "
+                f"{', '.join(repr(v) for v in sorted(other)[:5])}). Encode the classes as 1 (positive) and 0 (negative), "
+                "or choose regression, and resubmit."
+            )
+
+
 def prepare_data(cfg: JobConfig, work: Path) -> tuple[Path, Path | None]:
     """Shape the user's CSV for KERMT, as get_inputs.py kermt_finetune() does (:17370-17449).
 
@@ -176,6 +211,7 @@ def prepare_data(cfg: JobConfig, work: Path) -> tuple[Path, Path | None]:
         raise ValueError(
             f"No rows remain after dropping entries with a missing '{smiles_col}' or '{property_col}'. Please check the uploaded CSV."
         )
+    require_readable_labels(df, property_col, cfg.dataset_type, "training CSV")
     df = rename_smiles(df, smiles_col)[["smiles", property_col]]
     work.mkdir(parents=True, exist_ok=True)
     train_csv = work / "input.csv"
@@ -195,6 +231,7 @@ def prepare_data(cfg: JobConfig, work: Path) -> tuple[Path, Path | None]:
             raise ValueError(
                 f"No rows remain in the validation CSV after dropping entries with a missing '{smiles_col}' or '{property_col}'."
             )
+        require_readable_labels(vdf, property_col, cfg.dataset_type, "validation CSV")
         vdf = rename_smiles(vdf, smiles_col)[["smiles", property_col]]
         val_csv = work / "validation.csv"
         vdf.to_csv(val_csv, index=False)

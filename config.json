@@ -40,7 +40,7 @@
       "default": "regression",
       "required": true,
       "displayName": "Data Type",
-      "descr": "Regression for numerical properties (for example logP, solubility); classification for categorical ones (active/inactive, 0/1)."
+      "descr": "Regression for numerical properties (for example logP, solubility); classification for binary ones, labelled with the numbers 0 and 1 (for example 1 = active, 0 = inactive). Text labels such as active/inactive are not read: encode them first."
     },
     {
       "name": "validationMode",
@@ -51,7 +51,7 @@
       ],
       "default": "random",
       "displayName": "Validation Set",
-      "descr": "random splits the training CSV into training, validation and test sets with the Split Type setting. custom uses a separate validation CSV with the same columns; the training CSV is then still split with the Split Type setting and only 80% of it is used for training (see the README, Known defects)."
+      "descr": "random splits the training CSV into training, validation and test sets with the Split Type setting. custom uses a separate validation CSV with the same columns; the training CSV is then still split with the Split Type setting and at most 80% of it is used for training; with scaffold_balanced, whole scaffolds that do not fit are set aside as a test set (see the README, Known defects)."
     },
     {
       "name": "validationCsvFile",

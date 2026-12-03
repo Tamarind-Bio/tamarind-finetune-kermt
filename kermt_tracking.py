@@ -129,7 +129,7 @@ class Tracker:
     # -- the split ---------------------------------------------------------------------------------------------
     def on_split(self, train_data, val_data, test_data, args) -> None:
         for role, data in (("train", train_data), ("validation", val_data), ("test", test_data)):
-            if len(data) == 0:  # custom-validation mode has no test slice (task/train.py:682-684)
+            if len(data) == 0:  # no test slice with a custom validation CSV unless the scaffold split overflows (task/train.py:682-684)
                 continue
             rows = [(smiles, *[None if t is None else t for t in targets])
                     for smiles, targets in zip(data.smiles(), data.targets())]
@@ -192,7 +192,7 @@ class Tracker:
     def on_run_done(self, ensemble_scores, args) -> None:
         scores = ensemble_scores if isinstance(ensemble_scores, (list, tuple)) else [ensemble_scores]
         finite = [float(s) for s in scores if _finite(s)]
-        if not finite:  # custom-validation mode (no test slice) gives NaN
+        if not finite:  # no test slice (custom validation, no scaffold overflow) gives NaN
             return
         value = sum(finite) / len(finite)
         self.test_metrics = {f"test/{self.metric}": value, "test/score": signed_score(self.metric, value)}

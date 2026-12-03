@@ -62,7 +62,8 @@ members plus that member's best epoch so far), so the registered directory is al
 of an ensemble no checkpoint exists yet, and the run page shows curves only.
 
 Final: `test/<metric>` and `test/score` of the ensemble on the 10% test split, logged at the registered checkpoint's step (so the
-model card carries them) and as a summary. With a custom validation CSV there is no test split and no `test/*`.
+model card carries them) and as a summary. With a custom validation CSV and `random` there is no test split and no `test/*`; with `scaffold_balanced` see the first
+Known defect: whole scaffolds that fit neither bin become a test set, and `test/*` is reported on them.
 
 Datasets: train, validation and test fingerprints (`tm.log_dataset`), recorded right after the split. `scaffold_balanced` and
 `random` splits are seeded (0), so two runs on the same CSV and `splitType` score on the same validation rows.
@@ -92,6 +93,11 @@ Only what the platform forces or tracking needs:
 - **Inputs.** The CSV pickers become a `file` input plus `text` inputs (custom tools have no csv or column input type).
   The two metric dropdowns lose their blank option: blank meant the KERMT default, which is now the default value (`rmse`, `auc`).
 - **Custom validation mode without a validation CSV** is an error here; the built-in silently fell back to a random split.
+- **A property the trainer cannot read is refused up front.** Upstream reads every target with `float()`, and a classification
+  run asserts every label is 0 or 1, so text labels (`active`) and classification labels other than 0 and 1 died deep in
+  training with a bare message; the form text (copied from the built-in's, which promised `active/inactive`) said they were
+  accepted. Now `datasetType` says classification takes the numbers 0 and 1, and the training and validation CSVs are checked
+  before training. Nothing that trained before is refused.
 - **A run whose validation score is never a number fails.** Upstream writes `model.pt` before the first epoch and again only when
   an epoch's validation score beats the best, and a NaN beats nothing: with a validation set that cannot score the metric (one
   class has no `auc`, one row has no `r2`) the file stays the untrained starting weights, and the built-in (the same upstream
@@ -106,8 +112,12 @@ Only what the platform forces or tracking needs:
 ## Known defects, not fixed (a faithful port)
 
 - **Custom validation drops 20% of the training rows.** With a validation CSV and no test CSV, upstream calls
-  `split_data(sizes=(0.8, 0.2, 0.0))` and discards the middle 20% (upstream `task/train.py:682-684`). The model trains on 80% of
-  the training CSV, and no row is held out for testing. Which 80% is kept follows `splitType` (upstream applies it to that split too, and the built-in tool forwards it in every mode), so the two choices train on different subsets. `tests/test_smoke.py` pins this.
+  `split_data(sizes=(0.8, 0.2, 0.0))` and discards the middle 20% (upstream `task/train.py:682-684`). With `random` the model trains
+  on 80% of the training CSV and no row is held out for testing. With `scaffold_balanced` it can train on less than 80%: `scaffold_split` puts
+  every whole scaffold that fits neither the 80% training bin nor the discarded 20% bin into its third return value (upstream
+  `kermt/util/utils.py:560-569`), which this mode keeps as `test_data` (two scaffolds holding 60% and 40% of the rows leave
+  one of them as the test set). Those rows are neither trained on nor validated on, `datasets` records them as `test` and
+  `test/*` is reported on them; the built-in forwards the same split. Which 80% is kept follows `splitType` (upstream applies it to that split too, and the built-in tool forwards it in every mode), so the two choices train on different subsets. `tests/test_smoke.py` pins this.
 - A molecule with an atom of more than four neighbours (SF6, PF6-, aryl-SF5) widens its own batch past the floor. The predictor
   runs at batch size 1, so only that molecule is affected; during training such a molecule can shift the other molecules in its batch.
 - Prediction takes the scaler from the first ensemble member only; correct because the members of one run share one split.

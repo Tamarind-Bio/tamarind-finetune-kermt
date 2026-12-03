@@ -234,3 +234,26 @@ def test_a_checkpoint_bundling_a_member_that_never_scored_is_not_left_registrabl
         _train(run_dir, tmp_path, rows, ensemble_size=2, epochs=3)
     assert _jsonl(run_dir / "checkpoints.jsonl"), "no checkpoint was recorded, so the removal below proves nothing"
     assert not (run_dir / "checkpoints").exists()
+
+
+def test_custom_validation_with_scaffold_balanced_can_leave_a_test_set_known_upstream_behaviour(run_dir, tmp_path):
+    """KNOWN BEHAVIOUR, NOT FIXED (kermt/util/utils.py:560-569, upstream; review round 3): scaffold_split puts a whole scaffold that
+    fits neither the 80% train bin nor the 20% bin of size (0.8, 0.2, 0.0) into its THIRD return value, which custom-validation mode
+    keeps as test_data. Two scaffolds (10 benzenes, 6 pyridines) always overflow one of them, so the run trains on only one scaffold
+    and reports test/* on the other. Pinned so a change is deliberate, and so the README keeps saying it."""
+    from rdkit import Chem
+    from rdkit.Chem import Crippen
+
+    benzenes = ["Cc1ccccc1", "CCc1ccccc1", "CCCc1ccccc1", "CCCCc1ccccc1", "COc1ccccc1", "CCOc1ccccc1", "Clc1ccccc1",
+                "Fc1ccccc1", "Nc1ccccc1", "Oc1ccccc1"]
+    pyridines = ["Cc1ccncc1", "CCc1ccncc1", "COc1ccncc1", "Clc1ccncc1", "Nc1ccncc1", "Oc1ccncc1"]
+    rows = [(s, round(Crippen.MolLogP(Chem.MolFromSmiles(s)), 4)) for s in benzenes + pyridines]
+    val_csv = write_csv(tmp_path / "val.csv", ["smi", "logp"], rows[:4])
+    _train(run_dir, tmp_path, rows, ensemble_size=1, epochs=1, validation_mode="custom", validation_csv=str(val_csv),
+           split_type="scaffold_balanced")
+    datasets = {d["role"]: d for d in _jsonl(run_dir / "datasets.jsonl")}
+    assert datasets["test"]["rows"] in (6, 10) and datasets["train"]["rows"] + datasets["test"]["rows"] == len(rows)
+    assert any("test/rmse" in m for m in _jsonl(run_dir / "metrics.jsonl")), "the overflow is scored, not discarded"
+    readme = " ".join((ROOT / "README.md").read_text().split())
+    assert "fits neither the 80% training bin nor the discarded 20% bin" in readme
+    assert "With a custom validation CSV there is no test split and no `test/*`." not in readme

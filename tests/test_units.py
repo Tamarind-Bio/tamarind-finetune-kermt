@@ -49,6 +49,51 @@ def test_prepare_data_refuses_what_the_builtin_refuses(tmp_path, header, kw, mes
         train_module.prepare_data(_cfg(csv_path, **kw), tmp_path / "work")
 
 
+@pytest.mark.parametrize(
+    "dataset_type,labels,message",
+    [
+        pytest.param("classification", ["active", "inactive", "active"], r"only 0 and 1.*'active'|must hold numbers.*'active'",
+                     id="classification, text labels (the form once promised active/inactive)"),
+        pytest.param("classification", [0, 1, 2], r"only 0 and 1.*'2'", id="classification, three classes"),
+        pytest.param("classification", [True, False, True], "must hold numbers", id="classification, True/False (written as text)"),
+        pytest.param("regression", [1.5, "high", 2.5], "must hold numbers.*'high'", id="regression, a text value"),
+        pytest.param("classification", [0, 1, 1], None, id="classification, 0 and 1"),
+        pytest.param("classification", [0.0, 1.0, 1.0], None, id="classification, 0.0 and 1.0"),
+        pytest.param("regression", [1.5, -2, 3e-5], None, id="regression, numbers"),
+    ],
+)
+def test_prepare_data_refuses_labels_the_trainer_cannot_read(tmp_path, dataset_type, labels, message):
+    """Review round 3: upstream reads each target with float() (moldataset.py:76) and a classification run asserts 0/1
+    (utils.py:467); both used to fail deep in training with a bare message. Only inputs that crashed are refused."""
+    smiles = ["CCO", "CCN", "CCC"]
+    train = write_csv(tmp_path / "t.csv", ["smi", "y"], list(zip(smiles, labels)))
+    val = write_csv(tmp_path / "v.csv", ["smi", "y"], list(zip(smiles, labels)))
+    for cfg in (_cfg(train, dataset_type=dataset_type),
+                _cfg(train, dataset_type=dataset_type, validation_mode="custom", validation_csv=str(val))):
+        if message is None:
+            train_module.prepare_data(cfg, tmp_path / "work")
+        else:
+            with pytest.raises(ValueError, match=message):
+                train_module.prepare_data(cfg, tmp_path / "work")
+    # a bad VALIDATION csv alone is refused too, and named as such
+    if message is not None:
+        good = write_csv(tmp_path / "g.csv", ["smi", "y"], [("CCO", 1.0), ("CCN", 0.0)])
+        with pytest.raises(ValueError, match="validation CSV"):
+            train_module.prepare_data(_cfg(good, dataset_type=dataset_type, validation_mode="custom", validation_csv=str(val)),
+                                      tmp_path / "work2")
+
+
+def test_the_form_does_not_promise_text_classification_labels():
+    """Review round 3: config.json told users classification takes categorical labels such as active/inactive; the trainer
+    only reads the numbers 0 and 1."""
+    import json
+
+    inputs = {i["name"]: i for i in json.loads((ROOT / "config.json").read_text())["inputs"]}
+    descr = inputs["datasetType"]["descr"]
+    assert "categorical" not in descr.lower()
+    assert "0 and 1" in descr
+
+
 def test_prepare_data_refuses_an_empty_table_and_a_missing_custom_validation_file(tmp_path):
     empty = write_csv(tmp_path / "e.csv", ["smi", "y"], [("CCO", "")])
     with pytest.raises(ValueError, match="No rows remain"):
