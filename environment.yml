@@ -1,0 +1,23 @@
+# The built-in kermt image's environment.yml (tamarind-tools-kermt @ 3089a0dc), verbatim, plus `pandas` and `six` made explicit:
+# descriptastorus imports six without declaring it, and a trimmed env (no wandb) failed that import in the local smoke test.
+name: kermt
+channels:
+  - conda-forge
+  - nvidia
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pytorch-gpu=2.9.1
+  - rdkit=2025.09.1
+  - cuik_molmaker>=0.3
+  - descriptastorus=2.7.0.4
+  - optuna
+  - scikit-learn
+  - tensorboard
+  - wandb
+  - huggingface_hub
+  - setuptools>=80.0.0,<82.0.0
+  - protobuf>=5.29.6
+  - pytest
+  - pandas
+  - six

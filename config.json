@@ -1,0 +1,67 @@
+{
+  "displayName": "KERMT Property Prediction Finetuning",
+  "description": "Finetune NVIDIA's KERMT (NV-KERMT-70M-v2) molecular graph transformer on a CSV of SMILES and one property column, regression or classification, with an optional ensemble. Reports live loss and metric curves, the datasets used and the best checkpoint; the trained model predicts the property for new SMILES.",
+  "gpuType": "L4",
+  "memory": "24Gi",
+  "cpu": 4,
+  "inputs": [
+    {
+      "name": "csvFile",
+      "type": "file",
+      "extension": [
+        "csv"
+      ],
+      "required": true,
+      "displayName": "Training Data (SMILES + Property)",
+      "descr": "CSV file with a SMILES column and a property column. Rows missing either are dropped."
+    },
+    {
+      "name": "smilesColumn",
+      "type": "text",
+      "default": "smiles",
+      "required": true,
+      "displayName": "SMILES Column",
+      "descr": "Column in the CSV containing SMILES strings."
+    },
+    {
+      "name": "propertyColumn",
+      "type": "text",
+      "required": true,
+      "displayName": "Property Column",
+      "descr": "Column in the CSV containing the property to predict. Must differ from the SMILES column."
+    },
+    {
+      "name": "datasetType",
+      "type": "dropdown",
+      "options": [
+        "regression",
+        "classification"
+      ],
+      "default": "regression",
+      "required": true,
+      "displayName": "Data Type",
+      "descr": "Regression for numerical properties (for example logP, solubility); classification for binary ones, labelled with the numbers 0 and 1 (for example 1 = active, 0 = inactive). Text labels such as active/inactive are not read: encode them first."
+    },
+    {
+      "name": "validationMode",
+      "type": "dropdown",
+      "options": [
+        "random",
+        "custom"
+      ],
+      "default": "random",
+      "displayName": "Validation Set",
+      "descr": "random splits the training CSV into training, validation and test sets with the Split Type setting. custom uses a separate validation CSV with the same columns; the training CSV is then still split with the Split Type setting and at most 80% of it is used for training; with scaffold_balanced, whole scaffolds that do not fit are set aside as a test set (see the README, Known defects)."
+    },
+    {
+      "name": "validationCsvFile",
+      "type": "file",
+      "extension": [
+        "csv"
+      ],
+      "required": false,
+      "displayName": "Validation CSV",
+      "descr": "Only with Validation Set = custom: a CSV with the same SMILES and property columns as the training CSV."
+    }
+  ]
+}

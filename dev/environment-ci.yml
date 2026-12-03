@@ -1,0 +1,22 @@
+# CPU twin of environment.yml for the smoke tests (CI and a laptop): same pins, CPU torch, no CUDA.
+name: kermt-ci
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - pytorch=2.9.1=cpu*
+  - rdkit=2025.09.1
+  - cuik_molmaker>=0.3
+  - descriptastorus=2.7.0.4
+  - scikit-learn
+  - tensorboard
+  - pandas
+  - six
+  - tqdm
+  - setuptools>=80.0.0,<82.0.0
+  - protobuf>=5.29.6
+  - pytest
+  - pip
+  - pip:
+      - https://github.com/Tamarind-Bio/tamarind-cli/archive/23aa8b33d5e0af24c53518a4eb9739329696eecf.tar.gz
