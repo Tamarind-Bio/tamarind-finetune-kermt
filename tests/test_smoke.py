@@ -164,6 +164,10 @@ def test_ensemble_of_one_checkpoints_every_improvement(run_dir, tmp_path, rows):
     assert len(records) >= 2 and scores == sorted(scores) and len(set(scores)) == len(scores)  # strictly improving
     directory = _registered_dir(run_dir)
     assert directory.name == f"step-{records[-1]['step']:08d}"  # the best (= last) improvement is what registers
+    # Review round 5: only that one is kept. The SDK's own pruning leaves the previous directory beside the new one (measured: 2
+    # after 16 improvements), and each pins its own ~199 MB model.pt inode because upstream replaces model.pt on every save.
+    retained = sorted(p.name for p in (run_dir / "checkpoints").iterdir())
+    assert len(records) >= 3 and retained == [directory.name], f"superseded checkpoints are still on disk: {retained}"
 
 
 def test_custom_validation_drops_a_fifth_of_the_training_rows_known_upstream_defect(run_dir, tmp_path, rows):

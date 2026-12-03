@@ -58,8 +58,10 @@ the best `val/score` therefore registers the epoch the built-in tool would have 
 candidate was `val/loss` minimised with `--select_by_loss`; that would change which epoch ships, so it was not used.)
 
 Checkpoints: every time the last ensemble member improves, one checkpoint holding the whole ensemble is recorded (the finished
-members plus that member's best epoch so far), so the registered directory is always a complete model. During the earlier members
-of an ensemble no checkpoint exists yet, and the run page shows curves only.
+members plus that member's best epoch so far), so the registered directory is always a complete model. Once a checkpoint is
+fully written the ones before it are deleted (they can only lose on the objective, and upstream replaces `model.pt` on every
+improvement, so each old directory would keep its own ~199 MB file alive): one checkpoint directory is on disk at a time. During
+the earlier members of an ensemble no checkpoint exists yet, and the run page shows curves only.
 
 Final: `test/<metric>` and `test/score` of the ensemble on the 10% test split, logged at the registered checkpoint's step (so the
 model card carries them) and as a summary. With a custom validation CSV and `random` there is no test split and no `test/*`; with `scaffold_balanced` see the first

@@ -125,6 +125,7 @@ class Tracker:
         # The step of the checkpoint holding the FINAL best ensemble: set by a write that succeeded, cleared by a later
         # improvement whose write failed. None at the end of training means no recorded checkpoint is the final model.
         self.best_step: int | None = None
+        self._written: list[Path] = []  # directories of the writes that succeeded, oldest first
         self.test_metrics: dict[str, float] = {}
         self._current: tuple[int, dict[str, float]] | None = None
 
@@ -166,18 +167,28 @@ class Tracker:
             self._save(path)
 
         try:
-            tm_track.save_checkpoint(step, metrics, save, sidecar=self.sidecar)
+            written = tm_track.save_checkpoint(step, metrics, save, sidecar=self.sidecar)
         except Exception as exc:  # noqa: BLE001 - training goes on; run_job writes the final bundle if no checkpoint survives
             _warn(f"could not record the checkpoint at step {step}: {type(exc).__name__}: {exc}")
             # tm.checkpoint recorded this directory before the write began, and a directory holding part of the ensemble would
             # win on the objective and register as the model: delete it. The checkpoint recorded before it is now STALE (older
             # weights than this improvement), and so is every test score logged at its step, until a later write succeeds.
-            for failed in directory:
-                shutil.rmtree(failed, ignore_errors=True)
+            self._discard(directory)
             self.best_step = None
             return
         self.checkpoints += 1
         self.best_step = step
+        # This write is complete (copy, sidecar, and the check that it holds a file), so the checkpoints before it can only
+        # lose on the objective. Delete them now: every one pins an inode per member (upstream replaces model.pt on each
+        # improvement, so a hard link keeps the old ~199 MB file alive), and the SDK itself keeps the previous directory too.
+        self._written.append(written)
+        self._discard(self._written[:-1])
+        del self._written[:-1]
+
+    @staticmethod
+    def _discard(directories) -> None:
+        for path in directories:
+            shutil.rmtree(path, ignore_errors=True)
 
     def members_never_selected(self) -> list[int]:
         """The ensemble members whose model.pt is still the untrained starting weights.
