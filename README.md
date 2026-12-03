@@ -93,6 +93,11 @@ Only what the platform forces or tracking needs:
 - **Inputs.** The CSV pickers become a `file` input plus `text` inputs (custom tools have no csv or column input type).
   The two metric dropdowns lose their blank option: blank meant the KERMT default, which is now the default value (`rmse`, `auc`).
 - **Custom validation mode without a validation CSV** is an error here; the built-in silently fell back to a random split.
+- **A failed checkpoint write cannot register a wrong model.** `tm.checkpoint` records a directory before the ensemble is
+  copied into it. If the copy fails (disk full, say), that directory is deleted at once, training goes on, and if the failed
+  write was the last improvement every recorded checkpoint is removed after training and the final ensemble is written to the
+  artifact directory instead, so the registered model is never an older epoch or half an ensemble; its test scores are then
+  reported as a summary only (not attached to a checkpoint step). If the artifact write fails too, the run fails.
 - **A property the trainer cannot read is refused up front.** Upstream reads every target with `float()`, and a classification
   run asserts every label is 0 or 1, so text labels (`active`) and classification labels other than 0 and 1 died deep in
   training with a bare message; the form text (copied from the built-in's, which promised `active/inactive`) said they were
@@ -118,6 +123,11 @@ Only what the platform forces or tracking needs:
   `kermt/util/utils.py:560-569`), which this mode keeps as `test_data` (two scaffolds holding 60% and 40% of the rows leave
   one of them as the test set). Those rows are neither trained on nor validated on, `datasets` records them as `test` and
   `test/*` is reported on them; the built-in forwards the same split. Which 80% is kept follows `splitType` (upstream applies it to that split too, and the built-in tool forwards it in every mode), so the two choices train on different subsets. `tests/test_smoke.py` pins this.
+- **The learning-rate schedule counts floor(training rows / batchSize) steps per epoch** (upstream `kermt/util/utils.py:724`),
+  but the loader takes the ceiling (the last partial batch is kept), so warmup and decay finish early; with fewer training
+  rows than `batchSize` (the default is 32) the count is 0 and the rate stays at its initial 1e-4 for the whole run (measured:
+  `train/lr` 1e-4 on every epoch, finite loss, no crash). The built-in's trainer is the same file, and fixing it changes the
+  schedule every run trains on, so it is kept; with a small CSV prefer a smaller `batchSize`.
 - A molecule with an atom of more than four neighbours (SF6, PF6-, aryl-SF5) widens its own batch past the floor. The predictor
   runs at batch size 1, so only that molecule is affected; during training such a molecule can shift the other molecules in its batch.
 - Prediction takes the scaler from the first ensemble member only; correct because the members of one run share one split.

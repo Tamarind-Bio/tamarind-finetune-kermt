@@ -348,13 +348,16 @@ def run_job(cfg: JobConfig) -> Path:
         )
     members = assert_best_checkpoint(save_dir)
     print(f"finetune produced {len(members)} checkpoint file(s)", flush=True)
-    if tracker.checkpoints == 0:
-        # Every member improved but no checkpoint could be recorded (each tm.checkpoint write failed): the platform then
-        # registers the artifact directory, which must hold the same complete bundle a checkpoint would.
+    if tracker.best_step is None:
+        # Every member improved, but no recorded checkpoint holds the final best ensemble: no write succeeded, or the write of
+        # the last improvement failed and an older checkpoint (older weights) survives. The platform registers the best
+        # checkpoint that still exists, so remove them all and let it register the artifact directory, which must hold the
+        # same complete bundle a checkpoint would (the working tree still has every member's final model.pt).
+        shutil.rmtree(tm.run_dir() / "checkpoints", ignore_errors=True)
         artifact = tm.artifact_dir()
         kermt_tracking.write_bundle(save_dir, artifact)
         tm_track.write_sidecar(artifact, sidecar)
-        print(f"no checkpoint was recorded; wrote the final ensemble to {artifact}", flush=True)
+        print(f"no checkpoint holds the final ensemble; wrote it to {artifact}", flush=True)
     shutil.rmtree(work, ignore_errors=True)  # the registered directory is a hard-linked copy; drop the working tree
     return work
 

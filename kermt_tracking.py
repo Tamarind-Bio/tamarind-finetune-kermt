@@ -122,6 +122,8 @@ class Tracker:
         self.clock = clock or tm_track.StepClock()
         self.checkpoints = 0
         self.scored_members: set[int] = set()
+        # The step of the checkpoint holding the FINAL best ensemble: set by a write that succeeded, cleared by a later
+        # improvement whose write failed. None at the end of training means no recorded checkpoint is the final model.
         self.best_step: int | None = None
         self.test_metrics: dict[str, float] = {}
         self._current: tuple[int, dict[str, float]] | None = None
@@ -157,12 +159,22 @@ class Tracker:
         if member != self.ensemble_size - 1 or self._current is None:
             return
         step, metrics = self._current
+        directory: list[Path] = []
+
+        def save(path: Path) -> None:
+            directory.append(path)
+            self._save(path)
+
         try:
-            tm_track.save_checkpoint(
-                step, metrics, lambda path: self._save(path), sidecar=self.sidecar
-            )
-        except Exception as exc:  # noqa: BLE001 - the final fallback in train.py writes the artifact directory
+            tm_track.save_checkpoint(step, metrics, save, sidecar=self.sidecar)
+        except Exception as exc:  # noqa: BLE001 - training goes on; run_job writes the final bundle if no checkpoint survives
             _warn(f"could not record the checkpoint at step {step}: {type(exc).__name__}: {exc}")
+            # tm.checkpoint recorded this directory before the write began, and a directory holding part of the ensemble would
+            # win on the objective and register as the model: delete it. The checkpoint recorded before it is now STALE (older
+            # weights than this improvement), and so is every test score logged at its step, until a later write succeeds.
+            for failed in directory:
+                shutil.rmtree(failed, ignore_errors=True)
+            self.best_step = None
             return
         self.checkpoints += 1
         self.best_step = step

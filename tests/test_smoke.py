@@ -257,3 +257,54 @@ def test_custom_validation_with_scaffold_balanced_can_leave_a_test_set_known_ups
     readme = " ".join((ROOT / "README.md").read_text().split())
     assert "fits neither the 80% training bin nor the discarded 20% bin" in readme
     assert "With a custom validation CSV there is no test split and no `test/*`." not in readme
+
+
+@pytest.mark.parametrize("fail_from", [2, 1], ids=["last improvements fail after one good checkpoint", "every write fails"])
+def test_a_failed_checkpoint_write_never_leaves_a_stale_or_partial_model_registrable(run_dir, tmp_path, rows, monkeypatch, fail_from):
+    """Review round 4 (Codex P2): tm.checkpoint records its directory before the write starts, so a write that dies half way left a
+    directory holding part of the ensemble (it wins on the objective and registers), and when the LAST improvement failed an older
+    checkpoint (older weights) stayed registrable, with the test scores logged at its step. A failed write now deletes its
+    directory, and a run whose last improvement is not recorded registers the final ensemble through the artifact directory."""
+    import tamarind as tm
+
+    import kermt_tracking
+
+    original, calls = kermt_tracking.Tracker._save, {"n": 0}
+
+    def flaky(self, path):
+        calls["n"] += 1
+        if calls["n"] >= fail_from:
+            (path / "partial.txt").write_text("half an ensemble")
+            raise OSError("no space left on device")
+        original(self, path)
+
+    monkeypatch.setattr(kermt_tracking.Tracker, "_save", flaky)
+    _train(run_dir, tmp_path, rows, ensemble_size=1, epochs=30, batch_size=8)
+    assert calls["n"] >= 2, "fewer than two improvements, so the last one cannot have failed after a good one"
+    records = _jsonl(run_dir / "checkpoints.jsonl")
+    assert _checker().chosen_checkpoint(records, ("val/score", "max"), run_dir) is None, "a stale or partial directory registers"
+    artifact = Path(tm.artifact_dir())
+    assert (artifact / "fold_0" / "model_0" / "model.pt").is_file() and (artifact / "tamarind_sidecar.json").is_file()
+    metrics = _jsonl(run_dir / "metrics.jsonl")
+    assert not any("test/rmse" in m and "step" in m for m in metrics), "test scores are attached to a checkpoint that is not the model"
+    assert any("final/test/rmse" in m for m in metrics), "the test score is still reported as a summary"
+
+
+def test_a_failed_write_deletes_its_own_directory_at_once(run_dir, tmp_path, monkeypatch):
+    """tm.checkpoint records a directory BEFORE the save runs, so one holding part of the ensemble would win on the objective and
+    register if the run died (or the last improvement failed) before anything else was recorded. Checked straight after the
+    failure, not at the end of a run, where later checkpoints and the fallback would hide it."""
+    import kermt_tracking
+
+    tracker = kermt_tracking.Tracker(metric="rmse", ensemble_size=1, save_root=tmp_path / "save", sidecar={})
+    tracker.on_epoch(0, 0, 1.0, 1.0, 0.5, 0.1, None)
+
+    def half_a_write(self, path):
+        (path / "partial.txt").write_text("half an ensemble")
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(kermt_tracking.Tracker, "_save", half_a_write)
+    tracker.on_best(0, 0, "model.pt", None)
+    [record] = _jsonl(run_dir / "checkpoints.jsonl")
+    assert not Path(record["path"]).exists(), "the directory of the failed write is still there"
+    assert tracker.best_step is None and tracker.checkpoints == 0
