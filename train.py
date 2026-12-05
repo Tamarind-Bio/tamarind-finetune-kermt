@@ -322,6 +322,7 @@ def run_job(cfg: JobConfig) -> Path:
         "minNeighborWidth": 4,  # kermt_fixed_pad.KERMT_MIN_NEIGHBOR_WIDTH: the predictor installs the same floor
         "hyperparameters": cfg.hyperparameters,
     }
+    tm.base_model(BASE_MODEL_NAME)  # the weights --checkpoint_path starts every member from; also in the sidecar
     tracker = kermt_tracking.Tracker(
         metric=cfg.metric, ensemble_size=cfg.ensemble_size, save_root=save_dir, sidecar=sidecar
     )
