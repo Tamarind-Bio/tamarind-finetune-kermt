@@ -13,22 +13,27 @@
       ],
       "required": true,
       "displayName": "Training Data (SMILES + Property)",
-      "descr": "CSV file with a SMILES column and a property column. Rows missing either are dropped."
+      "descr": "CSV file with a SMILES column and a property column. Rows missing either are dropped.",
+      "example": "kermt-finetune-example.csv"
     },
     {
       "name": "smilesColumn",
-      "type": "text",
+      "type": "column",
       "default": "smiles",
       "required": true,
       "displayName": "SMILES Column",
-      "descr": "Column in the CSV containing SMILES strings."
+      "descr": "Column in the CSV containing SMILES strings.",
+      "csvField": "csvFile",
+      "example": "smiles"
     },
     {
       "name": "propertyColumn",
-      "type": "text",
+      "type": "column",
       "required": true,
       "displayName": "Property Column",
-      "descr": "Column in the CSV containing the property to predict. Must differ from the SMILES column."
+      "descr": "Column in the CSV containing the property to predict. Must differ from the SMILES column.",
+      "csvField": "csvFile",
+      "example": "expt"
     },
     {
       "name": "datasetType",
@@ -61,7 +66,8 @@
       ],
       "required": false,
       "displayName": "Validation CSV",
-      "descr": "Only with Validation Set = custom: a CSV with the same SMILES and property columns as the training CSV."
+      "descr": "Only with Validation Set = custom: a CSV with the same SMILES and property columns as the training CSV.",
+      "conditionals": [{"otherSettingName": "validationMode", "otherSettingValue": "custom", "checkType": "equals"}]
     }
   ]
 }
