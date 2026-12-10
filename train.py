@@ -47,10 +47,12 @@ SIDECAR_FORMAT = "kermt-finetune/1"
         "metric": tm.Choice(
             "rmse", ["rmse", "mae", "r2", "spearmanr"],
             description="Regression only: the metric that selects the best checkpoint (the built-in default is rmse).",
+            conditionals=[{"otherSettingName": "datasetType", "checkType": "equals", "otherSettingValue": "regression"}],
         ),
         "classificationMetric": tm.Choice(
             "auc", ["auc", "prc-auc", "accuracy"],
             description="Classification only: the metric that selects the best checkpoint (the built-in default is auc).",
+            conditionals=[{"otherSettingName": "datasetType", "checkType": "equals", "otherSettingValue": "classification"}],
         ),
     },
     objective=("val/score", "max"),
