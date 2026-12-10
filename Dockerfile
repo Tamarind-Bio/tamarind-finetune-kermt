@@ -22,7 +22,7 @@ RUN CONDA_OVERRIDE_CUDA=12.6 PATH=/opt/miniforge3/bin:$PATH conda env create -n 
 
 # The SDK from a pinned commit of the public repo: PyPI 0.7.1 lacks tm.log_dataset and @tm.splitter.
 RUN /opt/miniforge3/envs/kermt/bin/pip install --no-cache-dir \
-    https://github.com/Tamarind-Bio/tamarind-cli/archive/c8aca7ebf7a488032334caa7f3eb719caeb75183.tar.gz
+    https://github.com/Tamarind-Bio/tamarind-cli/archive/554fe2fa18afdbae9002a812851482837d033a8c.tar.gz
 
 # Pretrained checkpoint and its vocabularies, from the public HF repo at a pinned revision, baked OUTSIDE /app (uploaded source
 # replaces /app at run time; the run has no network). The checkpoint's sha256 is the one HF publishes for that revision.
